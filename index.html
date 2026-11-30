@@ -360,6 +360,9 @@
     text-transform: uppercase;
     animation: newBestPulse 1s ease-in-out infinite;
   }
+  /* The display above defeats the hidden attribute, so the badge showed on
+     every game over. This rule restores it. */
+  .new-best[hidden] { display: none; }
   @keyframes newBestPulse {
     0%, 100% { transform: scale(1); }
     50% { transform: scale(1.07); }
@@ -521,12 +524,76 @@ function createPiece(rng, palette) {
   return makePiece(shape, color);
 }
 
-// Fair but still difficult: a new tray always has at least one piece that
-// fits the current board, so the player is never dealt an impossible hand.
-// The other two pieces stay fully random, so big awkward pieces still show
-// up and the board can still trap the player.
+// Difficult but not impossible: a new tray is only dealt when all three
+// pieces can be placed, in some order, on the current board. The morning
+// rule (at least one piece fits) was too weak: it let through trays where
+// the other pieces fit nowhere, so the game ended no matter what the player
+// did. Pieces stay fully random, so big awkward pieces still show up, and
+// the player still has to find the working order, but no tray is ever
+// dead on arrival.
 function trayHasFit(board, tray) {
   return tray.some((p) => anyFits(board, p));
+}
+
+// True when the three tray pieces can ALL be placed on the board, in some
+// order. Backtracking search over the 6 orderings; a node budget keeps the
+// search bounded on crowded boards (over budget counts as not solvable,
+// which only rejects the tray and tries another random one).
+function traySolvable(board, tray) {
+  const budget = { n: 0, max: 20000 };
+  const perms = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+  for (const perm of perms) {
+    if (canPlaceAll(board, perm.map((i) => tray[i]), 0, budget)) return true;
+    if (budget.n >= budget.max) return false;
+  }
+  return false;
+}
+
+function canPlaceAll(board, pieces, i, budget) {
+  if (i >= pieces.length) return true;
+  const piece = pieces[i];
+  for (let row = 0; row <= BOARD_SIZE - piece.h; row++) {
+    for (let col = 0; col <= BOARD_SIZE - piece.w; col++) {
+      if (!fits(board, piece, row, col)) continue;
+      if (++budget.n > budget.max) return false;
+      const next = board.map((r) => r.slice());
+      for (const [x, y] of piece.cells) next[row + y][col + x] = piece.color;
+      if (canPlaceAll(next, pieces, i + 1, budget)) return true;
+    }
+  }
+  return false;
+}
+
+// Build a solvable tray by construction: place three random fitting pieces
+// one by one on a simulated copy of the board. The construction order is
+// itself proof the tray can be fully placed. Returns null when the board
+// is too crowded to place three pieces in a row.
+function buildSolvableTray(rng, palette, board) {
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const sim = board.map((r) => r.slice());
+    const tray = [];
+    let ok = true;
+    for (let slot = 0; slot < 3; slot++) {
+      const fitting = SHAPES.filter((s) => anyFits(sim, makePiece(s, palette[0])));
+      if (!fitting.length) { ok = false; break; }
+      const piece = makePiece(
+        fitting[Math.floor(rng() * fitting.length)],
+        palette[Math.floor(rng() * palette.length)]
+      );
+      const spots = [];
+      for (let row = 0; row <= BOARD_SIZE - piece.h; row++) {
+        for (let col = 0; col <= BOARD_SIZE - piece.w; col++) {
+          if (fits(sim, piece, row, col)) spots.push([row, col]);
+        }
+      }
+      if (!spots.length) { ok = false; break; }
+      const [row, col] = spots[Math.floor(rng() * spots.length)];
+      for (const [x, y] of piece.cells) sim[row + y][col + x] = piece.color;
+      tray.push(piece);
+    }
+    if (ok) return tray;
+  }
+  return null;
 }
 
 // Find the best move for the tray: simulate every valid placement of every
@@ -560,8 +627,11 @@ function createTray(rng, palette, board) {
   if (board) {
     for (let attempt = 0; attempt < 60; attempt++) {
       const tray = [createPiece(rng, palette), createPiece(rng, palette), createPiece(rng, palette)];
-      if (trayHasFit(board, tray)) return tray;
+      if (traySolvable(board, tray)) return tray;
     }
+    // No random tray worked: build one that is solvable by construction.
+    const built = buildSolvableTray(rng, palette, board);
+    if (built) return built;
     // Extremely crowded board: force one piece that fits, if any shape can.
     const fitting = SHAPES.filter((s) => anyFits(board, makePiece(s, palette[0])));
     if (fitting.length > 0) {

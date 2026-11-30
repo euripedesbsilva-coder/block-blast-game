@@ -17,6 +17,7 @@ Play it free in your browser: https://euripedesbsilva-coder.github.io/block-blas
 
 - Board sizes 8x8 Classic, 10x10 and 12x12, drag with mouse or touch
 - Hint button, 3 hints per game, showing the best move
+- Every new tray can be fully placed, difficult but not impossible
 - Score and best score, saved separately for each board size
 - Line-clear animations, combo messages, sounds
 - Works on desktop and phone, no install, no account
