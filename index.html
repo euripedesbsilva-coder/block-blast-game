@@ -448,7 +448,30 @@ function createPiece(rng, palette) {
   return makePiece(shape, color);
 }
 
-function createTray(rng, palette) {
+// Fair but still difficult: a new tray always has at least one piece that
+// fits the current board, so the player is never dealt an impossible hand.
+// The other two pieces stay fully random, so big awkward pieces still show
+// up and the board can still trap the player.
+function trayHasFit(board, tray) {
+  return tray.some((p) => anyFits(board, p));
+}
+
+function createTray(rng, palette, board) {
+  if (board) {
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const tray = [createPiece(rng, palette), createPiece(rng, palette), createPiece(rng, palette)];
+      if (trayHasFit(board, tray)) return tray;
+    }
+    // Extremely crowded board: force one piece that fits, if any shape can.
+    const fitting = SHAPES.filter((s) => anyFits(board, makePiece(s, palette[0])));
+    if (fitting.length > 0) {
+      const guaranteed = makePiece(
+        fitting[Math.floor(rng() * fitting.length)],
+        palette[Math.floor(rng() * palette.length)]
+      );
+      return [guaranteed, createPiece(rng, palette), createPiece(rng, palette)];
+    }
+  }
   return [createPiece(rng, palette), createPiece(rng, palette), createPiece(rng, palette)];
 }
 // === LOGIC END ===
@@ -826,7 +849,7 @@ function animateClear(lines, done) {
 
 function finishTurn() {
   if (state.tray.every((p) => !p)) {
-    state.tray = createTray(Math.random, PALETTE);
+    state.tray = createTray(Math.random, PALETTE, state.board);
     renderTray();
   }
   checkGameOver();
@@ -854,7 +877,7 @@ function resetGame() {
   state.newBest = false;
   state.over = false;
   state.busy = false;
-  state.tray = createTray(Math.random, PALETTE);
+  state.tray = createTray(Math.random, PALETTE, state.board);
   renderBoard();
   renderTray();
   updateScoreUI();
