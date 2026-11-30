@@ -82,6 +82,50 @@
   }
   .pill.score .val { color: var(--gold); }
   .pill.best .val { color: var(--cyan); }
+  .pill.hint-pill {
+    cursor: pointer;
+    font-family: inherit;
+    color: inherit;
+    transition: opacity .2s ease, filter .2s ease, transform .12s ease;
+  }
+  .pill.hint-pill:hover { transform: translateY(-1px); }
+  .pill.hint-pill:active { transform: scale(.96); }
+  .pill.hint-pill .val { color: var(--gold); }
+  .pill.hint-pill.disabled {
+    opacity: .45;
+    filter: grayscale(.7);
+    pointer-events: none;
+    transform: none;
+  }
+  #size-bar {
+    width: 100%;
+    display: flex;
+    gap: 8px;
+    margin: 0 0 12px;
+  }
+  .size-btn {
+    flex: 1;
+    border: 1px solid rgba(255,255,255,.10);
+    background: rgba(255,255,255,.05);
+    color: var(--muted);
+    border-radius: 12px;
+    padding: 8px 6px;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: background .15s ease, color .15s ease, transform .12s ease;
+  }
+  .size-btn:hover { color: var(--text); }
+  .size-btn:active { transform: scale(.96); }
+  .size-btn.active {
+    background: linear-gradient(120deg, #ffe14d 0%, #ff9f43 100%);
+    color: #2a1e10;
+    border-color: transparent;
+    box-shadow: 0 4px 14px rgba(255,159,67,.35);
+  }
   #board-wrap {
     position: relative;
     width: 100%;
@@ -108,6 +152,8 @@
   .cell.filled {
     box-shadow: inset 0 -4px 0 rgba(0,0,0,.28), inset 0 3px 0 rgba(255,255,255,.32), 0 2px 6px rgba(0,0,0,.3);
   }
+  #board.big .cell { border-radius: 5px; }
+  #board.big .ghost-cell, #board.big .hint-cell { border-radius: 5px; }
   .cell.pop { animation: popIn .28s ease-out; }
   .cell.clearing { animation: clearPulse .28s ease-in forwards; }
   @keyframes popIn {
@@ -142,6 +188,27 @@
   @keyframes ghostPulse {
     0%, 100% { opacity: .75; }
     50% { opacity: 1; }
+  }
+  #hint-preview {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 15;
+  }
+  .hint-cell {
+    position: absolute;
+    border-radius: 6px;
+    background: rgba(255,225,77,.30);
+    border: 2px solid rgba(255,225,77,.9);
+    box-shadow: 0 0 12px rgba(255,225,77,.45), inset 0 0 8px rgba(255,225,77,.35);
+    animation: ghostPulse 1.1s ease-in-out infinite;
+  }
+  .piece.hint-pulse {
+    animation: hintPulse .9s ease-in-out infinite;
+  }
+  @keyframes hintPulse {
+    0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(255,225,77,0); }
+    50% { transform: scale(1.08); box-shadow: 0 0 0 3px rgba(255,225,77,.9), 0 0 18px rgba(255,225,77,.55); }
   }
   #fx {
     position: absolute;
@@ -346,7 +413,13 @@
   <header>
     <div class="pill score"><span class="lbl">Score</span><span class="val" id="score">0</span></div>
     <div class="pill best"><span class="lbl">Best</span><span class="val" id="best">0</span></div>
+    <button id="hint-btn" class="pill hint-pill" type="button" aria-label="Hint"><span class="lbl">Hint</span><span class="val" id="hint-val">3</span></button>
   </header>
+  <div id="size-bar">
+    <button class="size-btn active" data-size="8" type="button">8×8 Classic</button>
+    <button class="size-btn" data-size="10" type="button">10×10</button>
+    <button class="size-btn" data-size="12" type="button">12×12</button>
+  </div>
   <div id="board-wrap">
     <div id="board"></div>
     <div id="fx"></div>
@@ -367,7 +440,7 @@
 'use strict';
 
 // === LOGIC START ===
-const BOARD_SIZE = 8;
+let BOARD_SIZE = 8;
 const PALETTE = ['#ff5d5d', '#ff9f43', '#ffe14d', '#5dff8f', '#4dd2ff', '#6d8dff', '#c56dff', '#ff6dd8'];
 
 const SHAPES = [
@@ -456,6 +529,33 @@ function trayHasFit(board, tray) {
   return tray.some((p) => anyFits(board, p));
 }
 
+// Find the best move for the tray: simulate every valid placement of every
+// tray piece and count the full rows/columns it clears. Picks the move that
+// clears the most lines; if no move clears a line, picks any valid placement.
+// Returns { slotIndex, row, col, lines } or null when nothing fits.
+function findHintMove(board, tray) {
+  let best = null;
+  let bestLines = -1;
+  for (let i = 0; i < tray.length; i++) {
+    const piece = tray[i];
+    if (!piece) continue;
+    for (let row = 0; row <= BOARD_SIZE - piece.h; row++) {
+      for (let col = 0; col <= BOARD_SIZE - piece.w; col++) {
+        if (!fits(board, piece, row, col)) continue;
+        const newBoard = board.map((r) => r.slice());
+        for (const [x, y] of piece.cells) newBoard[row + y][col + x] = piece.color;
+        const lines = findLines(newBoard);
+        const n = lines.rows.length + lines.cols.length;
+        if (n > bestLines) {
+          bestLines = n;
+          best = { slotIndex: i, row, col, lines: n };
+        }
+      }
+    }
+  }
+  return best;
+}
+
 function createTray(rng, palette, board) {
   if (board) {
     for (let attempt = 0; attempt < 60; attempt++) {
@@ -487,32 +587,51 @@ const finalScoreEl = document.getElementById('finalScore');
 const finalBestEl = document.getElementById('finalBest');
 const newBestEl = document.getElementById('newBest');
 const againBtn = document.getElementById('again');
+const hintBtn = document.getElementById('hint-btn');
+const hintValEl = document.getElementById('hint-val');
 
 const ghostEl = document.createElement('div');
 ghostEl.id = 'ghost';
-boardEl.appendChild(ghostEl);
+const hintEl = document.createElement('div');
+hintEl.id = 'hint-preview';
 
 const cellEls = [];
-for (let r = 0; r < BOARD_SIZE; r++) {
-  cellEls[r] = [];
-  for (let c = 0; c < BOARD_SIZE; c++) {
-    const cell = document.createElement('div');
-    cell.className = 'cell';
-    boardEl.appendChild(cell);
-    cellEls[r][c] = cell;
-  }
+
+function applyBoardSize() {
+  boardEl.style.gridTemplateColumns = 'repeat(' + BOARD_SIZE + ', 1fr)';
+  boardEl.style.gap = BOARD_SIZE >= 12 ? '3px' : '4px';
+  boardEl.classList.toggle('big', BOARD_SIZE >= 10);
 }
-// keep ghost above cells in stacking order
-ghostEl.style.zIndex = '20';
+
+function buildBoard() {
+  boardEl.innerHTML = '';
+  cellEls.length = 0;
+  for (let r = 0; r < BOARD_SIZE; r++) {
+    cellEls[r] = [];
+    for (let c = 0; c < BOARD_SIZE; c++) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      boardEl.appendChild(cell);
+      cellEls[r][c] = cell;
+    }
+  }
+  // overlays stay above cells in stacking order
+  boardEl.appendChild(hintEl);
+  boardEl.appendChild(ghostEl);
+  hintEl.style.zIndex = '15';
+  ghostEl.style.zIndex = '20';
+}
 
 const state = {
   board: Array.from({ length: BOARD_SIZE }, () => Array(BOARD_SIZE).fill(null)),
   tray: [],
   score: 0,
-  best: loadBest(),
+  best: loadBest(BOARD_SIZE),
   over: false,
   busy: false,
-  newBest: false
+  newBest: false,
+  hintsLeft: 3,
+  hintMove: null
 };
 
 let drag = null;
@@ -555,17 +674,25 @@ function playGameOverSound() {
 }
 
 // ---------- helpers ----------
-function loadBest() {
-  try { return Number(localStorage.getItem('blockBlastBest')) || 0; } catch (e) { return 0; }
+function loadBest(size) {
+  try {
+    const v = localStorage.getItem('blockBlastBest_' + size);
+    if (v !== null) return Number(v) || 0;
+    if (size === 8) {
+      // legacy single-score key from before per-size bests
+      return Number(localStorage.getItem('blockBlastBest')) || 0;
+    }
+  } catch (e) {}
+  return 0;
 }
 function saveBest() {
-  try { localStorage.setItem('blockBlastBest', String(state.best)); } catch (e) {}
+  try { localStorage.setItem('blockBlastBest_' + BOARD_SIZE, String(state.best)); } catch (e) {}
 }
 function getCellSize() {
   return cellEls[0][0].getBoundingClientRect().width;
 }
 function getTrayCellSize() {
-  return Math.max(15, Math.round(getCellSize() * 0.62));
+  return Math.max(16, Math.round(getCellSize() * 0.62));
 }
 function updateScoreUI() {
   scoreEl.textContent = state.score;
@@ -599,6 +726,7 @@ function renderTray() {
       slot.classList.add('has-piece');
       const p = document.createElement('div');
       p.className = 'piece';
+      if (state.hintMove && state.hintMove.slotIndex === i) p.classList.add('hint-pulse');
       p.style.gridTemplateColumns = 'repeat(' + piece.w + ', ' + tc + 'px)';
       p.style.gridTemplateRows = 'repeat(' + piece.h + ', ' + tc + 'px)';
       p.style.gap = '3px';
@@ -646,6 +774,60 @@ function renderGhost(drag) {
     gc.style.height = cellSize + 'px';
     ghostEl.appendChild(gc);
   }
+}
+
+function renderHintPreview() {
+  hintEl.innerHTML = '';
+  const move = state.hintMove;
+  if (!move) return;
+  const piece = state.tray[move.slotIndex];
+  if (!piece) return;
+  const firstRect = cellEls[0][0].getBoundingClientRect();
+  const boardRect = boardEl.getBoundingClientRect();
+  const cellSize = firstRect.width;
+  const stepX = cellEls[0][1].getBoundingClientRect().left - firstRect.left;
+  const stepY = cellEls[1][0].getBoundingClientRect().top - firstRect.top;
+  const firstOffsetX = firstRect.left - boardRect.left;
+  const firstOffsetY = firstRect.top - boardRect.top;
+  for (const [x, y] of piece.cells) {
+    const r = move.row + y, c = move.col + x;
+    if (r < 0 || r >= BOARD_SIZE || c < 0 || c >= BOARD_SIZE) continue;
+    const gc = document.createElement('div');
+    gc.className = 'hint-cell';
+    gc.style.left = (firstOffsetX + c * stepX) + 'px';
+    gc.style.top = (firstOffsetY + r * stepY) + 'px';
+    gc.style.width = cellSize + 'px';
+    gc.style.height = cellSize + 'px';
+    hintEl.appendChild(gc);
+  }
+}
+
+function updateHintUI() {
+  hintValEl.textContent = state.hintsLeft;
+  hintBtn.classList.toggle('disabled', state.hintsLeft <= 0);
+}
+
+function clearHint() {
+  state.hintMove = null;
+  hintEl.innerHTML = '';
+}
+
+function useHint() {
+  if (state.over || state.busy || drag) return;
+  // a second tap while the preview is showing dismisses it (no cost)
+  if (state.hintMove) {
+    clearHint();
+    renderTray();
+    return;
+  }
+  if (state.hintsLeft <= 0) return;
+  const move = findHintMove(state.board, state.tray);
+  if (!move) return; // no tray piece fits anywhere — game is over anyway
+  state.hintsLeft--;
+  state.hintMove = move;
+  renderHintPreview();
+  renderTray();
+  updateHintUI();
 }
 
 function cloneSize(piece, cellSize) {
@@ -793,6 +975,7 @@ document.addEventListener('contextmenu', (e) => {
 
 // ---------- game flow ----------
 function placePiece(piece, slotIndex, row, col) {
+  clearHint(); // the hint preview is dismissed once a piece is placed
   for (const [x, y] of piece.cells) {
     state.board[row + y][col + x] = piece.color;
   }
@@ -877,18 +1060,39 @@ function resetGame() {
   state.newBest = false;
   state.over = false;
   state.busy = false;
+  state.hintsLeft = 3;
+  clearHint();
   state.tray = createTray(Math.random, PALETTE, state.board);
   renderBoard();
   renderTray();
   updateScoreUI();
+  updateHintUI();
   overlayEl.hidden = true;
 }
 
+function setBoardSize(n) {
+  if (n !== 8 && n !== 10 && n !== 12) return;
+  BOARD_SIZE = n;
+  applyBoardSize();
+  buildBoard();
+  document.querySelectorAll('.size-btn').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.size) === n);
+  });
+  state.best = loadBest(n);
+  resetGame();
+}
+
 againBtn.addEventListener('click', resetGame);
+hintBtn.addEventListener('click', useHint);
+document.querySelectorAll('.size-btn').forEach((btn) => {
+  btn.addEventListener('click', () => setBoardSize(Number(btn.dataset.size)));
+});
+window.addEventListener('resize', renderHintPreview);
 
 // ---------- init ----------
-updateScoreUI();
-resetGame();
+applyBoardSize();
+buildBoard();
+setBoardSize(8);
 </script>
 </body>
 </html>
