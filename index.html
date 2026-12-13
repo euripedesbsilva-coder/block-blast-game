@@ -446,13 +446,16 @@
 let BOARD_SIZE = 8;
 const PALETTE = ['#ff5d5d', '#ff9f43', '#ffe14d', '#5dff8f', '#4dd2ff', '#6d8dff', '#c56dff', '#ff6dd8'];
 
-const SHAPES = [
+// Base piece families. Every rotation and reflection of each family is
+// generated below, so the full standard Block Blast set is in play: the
+// old hand-written list had only 17 shapes, most families in a single
+// orientation (no vertical domino, no rotated L/T/S/Z, no plus), which is
+// why later trays felt limited and repetitive.
+const BASE_SHAPES = [
   { name: 'single',  cells: [[0, 0]] },
   { name: 'domino',  cells: [[0, 0], [1, 0]] },
   { name: 'line3',   cells: [[0, 0], [1, 0], [2, 0]] },
-  { name: 'line3v',  cells: [[0, 0], [0, 1], [0, 2]] },
   { name: 'line4',   cells: [[0, 0], [1, 0], [2, 0], [3, 0]] },
-  { name: 'line4v',  cells: [[0, 0], [0, 1], [0, 2], [0, 3]] },
   { name: 'line5',   cells: [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0]] },
   { name: 'square2', cells: [[0, 0], [1, 0], [0, 1], [1, 1]] },
   { name: 'square3', cells: [[0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [2, 1], [0, 2], [1, 2], [2, 2]] },
@@ -460,11 +463,71 @@ const SHAPES = [
   { name: 'L3',      cells: [[0, 0], [0, 1], [1, 1]] },
   { name: 'L4',      cells: [[0, 0], [0, 1], [0, 2], [1, 2]] },
   { name: 'bigL',    cells: [[0, 0], [0, 1], [0, 2], [0, 3], [1, 3], [2, 3]] },
+  { name: 'corner5', cells: [[0, 0], [0, 1], [0, 2], [1, 2], [2, 2]] },
   { name: 'T4',      cells: [[0, 0], [1, 0], [2, 0], [1, 1]] },
   { name: 'bigT',    cells: [[0, 0], [1, 0], [2, 0], [1, 1], [1, 2]] },
   { name: 'Z4',      cells: [[0, 0], [1, 0], [1, 1], [2, 1]] },
-  { name: 'S4',      cells: [[1, 0], [2, 0], [0, 1], [1, 1]] }
+  { name: 'plus',    cells: [[1, 0], [0, 1], [1, 1], [2, 1], [1, 2]] },
+  { name: 'U5',      cells: [[0, 0], [2, 0], [0, 1], [1, 1], [2, 1]] }
 ];
+
+// Names the original 17 shapes had, kept for the identical orientations.
+const LEGACY_SHAPE_NAMES = {
+  '0,0': 'single',
+  '0,0 1,0': 'domino',
+  '0,0 1,0 2,0': 'line3',
+  '0,0 0,1 0,2': 'line3v',
+  '0,0 1,0 2,0 3,0': 'line4',
+  '0,0 0,1 0,2 0,3': 'line4v',
+  '0,0 1,0 2,0 3,0 4,0': 'line5',
+  '0,0 1,0 0,1 1,1': 'square2',
+  '0,0 1,0 2,0 0,1 1,1 2,1 0,2 1,2 2,2': 'square3',
+  '0,0 1,0 2,0 0,1 1,1 2,1': 'rect3x2',
+  '0,0 0,1 1,1': 'L3',
+  '0,0 0,1 0,2 1,2': 'L4',
+  '0,0 0,1 0,2 0,3 1,3 2,3': 'bigL',
+  '0,0 1,0 2,0 1,1': 'T4',
+  '0,0 1,0 2,0 1,1 1,2': 'bigT',
+  '0,0 1,0 1,1 2,1': 'Z4',
+  '1,0 2,0 0,1 1,1': 'S4'
+};
+
+function shapeKey(cells) {
+  return cells.slice().sort((a, b) => (a[1] - b[1]) || (a[0] - b[0]))
+    .map(([x, y]) => x + ',' + y).join(' ');
+}
+
+// All distinct rotations and reflections of a base shape, normalized so
+// the smallest x and y are 0. Identity first, so the original orientation
+// keeps its legacy name.
+function shapeVariants(base) {
+  const transforms = [
+    ([x, y]) => [x, y],   ([x, y]) => [-y, x],
+    ([x, y]) => [-x, -y], ([x, y]) => [y, -x],
+    ([x, y]) => [-x, y],  ([x, y]) => [y, x],
+    ([x, y]) => [x, -y],  ([x, y]) => [-y, -x]
+  ];
+  const seen = new Set();
+  const variants = [];
+  for (const t of transforms) {
+    const moved = base.cells.map(t);
+    const minX = Math.min(...moved.map(([x]) => x));
+    const minY = Math.min(...moved.map(([, y]) => y));
+    const cells = moved.map(([x, y]) => [x - minX, y - minY])
+      .sort((a, b) => (a[1] - b[1]) || (a[0] - b[0]));
+    const key = shapeKey(cells);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    variants.push({
+      name: LEGACY_SHAPE_NAMES[key] ||
+        (variants.length === 0 ? base.name : base.name + '_' + variants.length),
+      cells
+    });
+  }
+  return variants;
+}
+
+const SHAPES = BASE_SHAPES.flatMap(shapeVariants);
 
 function pieceDimensions(cells) {
   let maxX = 0, maxY = 0;
@@ -536,40 +599,101 @@ function trayHasFit(board, tray) {
 }
 
 // True when the three tray pieces can ALL be placed on the board, in some
-// order. Backtracking search over the 6 orderings; a node budget keeps the
-// search bounded on crowded boards (over budget counts as not solvable,
-// which only rejects the tray and tries another random one).
-function traySolvable(board, tray) {
-  const budget = { n: 0, max: 20000 };
-  const perms = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
-  for (const perm of perms) {
-    if (canPlaceAll(board, perm.map((i) => tray[i]), 0, budget)) return true;
-    if (budget.n >= budget.max) return false;
-  }
-  return false;
-}
+// order, counting line clears along the way exactly as the real game does.
+// The old search ignored clears, so it rejected trays that were perfectly
+// playable (a big piece completing a line frees the room for the rest),
+// and that rejection fell hardest on big pieces as the board filled up,
+// which is why later trays skewed small. Bitmask search: placements are
+// precomputed masks, and the piece with the fewest fitting spots is tried
+// first. A node budget keeps the search bounded (over budget counts as not
+// solvable, which only rejects the tray and tries another random one).
+const placementMaskCache = {};
+const lineMaskCache = {};
 
-function canPlaceAll(board, pieces, i, budget) {
-  if (i >= pieces.length) return true;
-  const piece = pieces[i];
+function placementMasks(piece) {
+  const key = BOARD_SIZE + ':' + piece.name;
+  let masks = placementMaskCache[key];
+  if (masks) return masks;
+  masks = [];
   for (let row = 0; row <= BOARD_SIZE - piece.h; row++) {
     for (let col = 0; col <= BOARD_SIZE - piece.w; col++) {
-      if (!fits(board, piece, row, col)) continue;
-      if (++budget.n > budget.max) return false;
-      const next = board.map((r) => r.slice());
-      for (const [x, y] of piece.cells) next[row + y][col + x] = piece.color;
-      if (canPlaceAll(next, pieces, i + 1, budget)) return true;
+      let mask = 0n;
+      for (const [x, y] of piece.cells) {
+        mask |= 1n << BigInt((row + y) * BOARD_SIZE + (col + x));
+      }
+      masks.push(mask);
     }
   }
-  return false;
+  placementMaskCache[key] = masks;
+  return masks;
+}
+
+function lineMasks() {
+  let masks = lineMaskCache[BOARD_SIZE];
+  if (masks) return masks;
+  masks = [];
+  for (let r = 0; r < BOARD_SIZE; r++) {
+    let mask = 0n;
+    for (let c = 0; c < BOARD_SIZE; c++) mask |= 1n << BigInt(r * BOARD_SIZE + c);
+    masks.push(mask);
+  }
+  for (let c = 0; c < BOARD_SIZE; c++) {
+    let mask = 0n;
+    for (let r = 0; r < BOARD_SIZE; r++) mask |= 1n << BigInt(r * BOARD_SIZE + c);
+    masks.push(mask);
+  }
+  lineMaskCache[BOARD_SIZE] = masks;
+  return masks;
+}
+
+function traySolvable(board, tray) {
+  let start = 0n;
+  for (let r = 0; r < BOARD_SIZE; r++) {
+    for (let c = 0; c < BOARD_SIZE; c++) {
+      if (board[r][c]) start |= 1n << BigInt(r * BOARD_SIZE + c);
+    }
+  }
+  const lines = lineMasks();
+  const budget = { n: 0, max: 60000 };
+  const pieces = tray.map((p) => placementMasks(p));
+  function search(mask, remaining) {
+    if (!remaining.length) return true;
+    if (++budget.n > budget.max) return false;
+    // Pick the remaining piece with the fewest fitting placements.
+    let bestIdx = -1, bestSpots = null;
+    for (let i = 0; i < remaining.length; i++) {
+      const spots = remaining[i].filter((m) => (mask & m) === 0n);
+      if (!spots.length) return false;
+      if (!bestSpots || spots.length < bestSpots.length) {
+        bestIdx = i;
+        bestSpots = spots;
+        if (spots.length === 1) break;
+      }
+    }
+    const rest = remaining.filter((_, i) => i !== bestIdx);
+    for (const spot of bestSpots) {
+      let next = mask | spot;
+      for (const line of lines) {
+        if ((next & line) === line) next &= ~line;
+      }
+      if (search(next, rest)) return true;
+      if (budget.n > budget.max) return false;
+    }
+    return false;
+  }
+  return search(start, pieces);
 }
 
 // Build a solvable tray by construction: place three random fitting pieces
-// one by one on a simulated copy of the board. The construction order is
-// itself proof the tray can be fully placed. Returns null when the board
-// is too crowded to place three pieces in a row.
+// one by one on a simulated copy of the board, clearing lines as the real
+// game would. The construction order is itself proof the tray can be fully
+// placed. Returns null when the board is too crowded to place three pieces
+// in a row. This is only a last resort: construction biases toward small
+// pieces (each slot can only pick from what still fits), so createTray
+// first rejection-samples uniform random trays, which deals uniformly
+// among all solvable trays.
 function buildSolvableTray(rng, palette, board) {
-  for (let attempt = 0; attempt < 40; attempt++) {
+  for (let attempt = 0; attempt < 100; attempt++) {
     const sim = board.map((r) => r.slice());
     const tray = [];
     let ok = true;
@@ -589,6 +713,9 @@ function buildSolvableTray(rng, palette, board) {
       if (!spots.length) { ok = false; break; }
       const [row, col] = spots[Math.floor(rng() * spots.length)];
       for (const [x, y] of piece.cells) sim[row + y][col + x] = piece.color;
+      const cleared = findLines(sim);
+      cleared.rows.forEach((r) => { for (let c = 0; c < BOARD_SIZE; c++) sim[r][c] = null; });
+      cleared.cols.forEach((c) => { for (let r = 0; r < BOARD_SIZE; r++) sim[r][c] = null; });
       tray.push(piece);
     }
     if (ok) return tray;
@@ -625,7 +752,11 @@ function findHintMove(board, tray) {
 
 function createTray(rng, palette, board) {
   if (board) {
-    for (let attempt = 0; attempt < 60; attempt++) {
+    // Rejection-sample uniform random trays until one is solvable. That
+    // deals uniformly among all solvable trays, so every shape keeps its
+    // fair share whenever the board can take it. Plenty of attempts, so
+    // the biased construction fallback below is almost never reached.
+    for (let attempt = 0; attempt < 300; attempt++) {
       const tray = [createPiece(rng, palette), createPiece(rng, palette), createPiece(rng, palette)];
       if (traySolvable(board, tray)) return tray;
     }
