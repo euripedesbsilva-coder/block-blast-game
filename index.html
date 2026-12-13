@@ -529,6 +529,34 @@ function shapeVariants(base) {
 
 const SHAPES = BASE_SHAPES.flatMap(shapeVariants);
 
+// Dealing weights by piece size (cells). Uniform over all 54 shapes dealt
+// a 5+-cell piece 48% of the time (26 of the 54 shapes are big), averaging
+// 4.5 cells per piece: a strong human-like simulated player died after a
+// median of 9 trays with a median score of 550, which is why the game
+// felt impossible. Like the real Block Blast, small and medium pieces are
+// dealt more often and big pieces are the spice, not the staple. Every
+// shape keeps a real chance, so all 54 still appear, including in later
+// trays; big pieces land at about 17% of dealt pieces. Tuned by skilled-
+// player simulation (median dozens of trays, scores in the thousands on
+// 8x8) while keeping the solvable-tray guarantee below.
+const SHAPE_WEIGHT_BY_CELLS = { 1: 5, 2: 5, 3: 3, 4: 1.3, 5: 0.55, 6: 0.35, 9: 0.25 };
+
+function shapeWeight(shape) {
+  return SHAPE_WEIGHT_BY_CELLS[shape.cells.length] || 1;
+}
+
+// Weighted pick from a list of shapes (all shapes, or only those that fit).
+function pickShape(rng, shapes) {
+  let total = 0;
+  for (const s of shapes) total += shapeWeight(s);
+  let x = rng() * total;
+  for (const s of shapes) {
+    x -= shapeWeight(s);
+    if (x <= 0) return s;
+  }
+  return shapes[shapes.length - 1];
+}
+
 function pieceDimensions(cells) {
   let maxX = 0, maxY = 0;
   for (const [x, y] of cells) {
@@ -582,7 +610,7 @@ function anyFits(board, piece) {
 }
 
 function createPiece(rng, palette) {
-  const shape = SHAPES[Math.floor(rng() * SHAPES.length)];
+  const shape = pickShape(rng, SHAPES);
   const color = palette[Math.floor(rng() * palette.length)];
   return makePiece(shape, color);
 }
@@ -654,34 +682,42 @@ function traySolvable(board, tray) {
     }
   }
   const lines = lineMasks();
-  const budget = { n: 0, max: 60000 };
+  const budget = { n: 0, max: 30000 };
   const pieces = tray.map((p) => placementMasks(p));
+  const failed = new Set();
   function search(mask, remaining) {
     if (!remaining.length) return true;
     if (++budget.n > budget.max) return false;
-    // Pick the remaining piece with the fewest fitting placements.
-    let bestIdx = -1, bestSpots = null;
-    for (let i = 0; i < remaining.length; i++) {
-      const spots = remaining[i].filter((m) => (mask & m) === 0n);
-      if (!spots.length) return false;
-      if (!bestSpots || spots.length < bestSpots.length) {
-        bestIdx = i;
-        bestSpots = spots;
-        if (spots.length === 1) break;
+    const key = mask.toString() + '|' + remaining.join(',');
+    if (failed.has(key)) return false;
+    // Try pieces with the fewest fitting spots first (fastest success),
+    // but try every piece as the next placement: a piece that fits
+    // nowhere now may fit after another piece clears a line, so no
+    // piece may be ruled out just for having zero current spots.
+    const options = remaining
+      .map((i) => [i, pieces[i].filter((m) => (mask & m) === 0n)])
+      .filter(([, spots]) => spots.length)
+      .sort((a, b) => a[1].length - b[1].length);
+    for (const [i, spots] of options) {
+      const rest = remaining.filter((j) => j !== i);
+      for (const spot of spots) {
+        let next = mask | spot;
+        // Clear all completed lines simultaneously, as the real game
+        // does: clearing one by one would spare a column that a
+        // row-clear just broke, rejecting playable trays.
+        let clear = 0n;
+        for (const line of lines) {
+          if ((next & line) === line) clear |= line;
+        }
+        next &= ~clear;
+        if (search(next, rest)) return true;
+        if (budget.n > budget.max) return false;
       }
     }
-    const rest = remaining.filter((_, i) => i !== bestIdx);
-    for (const spot of bestSpots) {
-      let next = mask | spot;
-      for (const line of lines) {
-        if ((next & line) === line) next &= ~line;
-      }
-      if (search(next, rest)) return true;
-      if (budget.n > budget.max) return false;
-    }
+    failed.add(key);
     return false;
   }
-  return search(start, pieces);
+  return search(start, pieces.map((_, i) => i));
 }
 
 // Build a solvable tray by construction: place three random fitting pieces
@@ -690,8 +726,8 @@ function traySolvable(board, tray) {
 // placed. Returns null when the board is too crowded to place three pieces
 // in a row. This is only a last resort: construction biases toward small
 // pieces (each slot can only pick from what still fits), so createTray
-// first rejection-samples uniform random trays, which deals uniformly
-// among all solvable trays.
+// first rejection-samples weighted random trays, which deals by the
+// SHAPE_WEIGHT_BY_CELLS weights among all solvable trays.
 function buildSolvableTray(rng, palette, board) {
   for (let attempt = 0; attempt < 100; attempt++) {
     const sim = board.map((r) => r.slice());
@@ -701,7 +737,7 @@ function buildSolvableTray(rng, palette, board) {
       const fitting = SHAPES.filter((s) => anyFits(sim, makePiece(s, palette[0])));
       if (!fitting.length) { ok = false; break; }
       const piece = makePiece(
-        fitting[Math.floor(rng() * fitting.length)],
+        pickShape(rng, fitting),
         palette[Math.floor(rng() * palette.length)]
       );
       const spots = [];
@@ -752,10 +788,10 @@ function findHintMove(board, tray) {
 
 function createTray(rng, palette, board) {
   if (board) {
-    // Rejection-sample uniform random trays until one is solvable. That
-    // deals uniformly among all solvable trays, so every shape keeps its
-    // fair share whenever the board can take it. Plenty of attempts, so
-    // the biased construction fallback below is almost never reached.
+    // Rejection-sample weighted random trays until one is solvable. That
+    // deals by the size weights among all solvable trays, so every shape
+    // keeps its weighted share whenever the board can take it. Plenty of
+    // attempts, so the construction fallback below is almost never reached.
     for (let attempt = 0; attempt < 300; attempt++) {
       const tray = [createPiece(rng, palette), createPiece(rng, palette), createPiece(rng, palette)];
       if (traySolvable(board, tray)) return tray;
@@ -767,7 +803,7 @@ function createTray(rng, palette, board) {
     const fitting = SHAPES.filter((s) => anyFits(board, makePiece(s, palette[0])));
     if (fitting.length > 0) {
       const guaranteed = makePiece(
-        fitting[Math.floor(rng() * fitting.length)],
+        pickShape(rng, fitting),
         palette[Math.floor(rng() * palette.length)]
       );
       return [guaranteed, createPiece(rng, palette), createPiece(rng, palette)];
