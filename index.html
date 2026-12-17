@@ -82,20 +82,26 @@
   }
   .pill.score .val { color: var(--gold); }
   .pill.best .val { color: var(--cyan); }
-  .pill.hint-pill {
+  .pill.action-pill {
     cursor: pointer;
     font-family: inherit;
     color: inherit;
     transition: opacity .2s ease, filter .2s ease, transform .12s ease;
   }
-  .pill.hint-pill:hover { transform: translateY(-1px); }
-  .pill.hint-pill:active { transform: scale(.96); }
-  .pill.hint-pill .val { color: var(--gold); }
-  .pill.hint-pill.disabled {
+  .pill.action-pill:hover { transform: translateY(-1px); }
+  .pill.action-pill:active { transform: scale(.96); }
+  .pill.action-pill .val { color: var(--gold); }
+  .pill.action-pill.disabled, .pill.action-pill:disabled {
     opacity: .45;
     filter: grayscale(.7);
     pointer-events: none;
     transform: none;
+  }
+  .pill.undo-pill .val { color: var(--cyan); }
+  @media (max-width: 400px) {
+    header { gap: 7px; }
+    .pill { padding: 8px 5px; }
+    .pill .lbl { letter-spacing: .1em; }
   }
   #size-bar {
     width: 100%;
@@ -402,6 +408,22 @@
   }
   #again:hover { transform: translateY(-2px); box-shadow: 0 12px 28px rgba(255,159,67,.45), inset 0 2px 0 rgba(255,255,255,.5); }
   #again:active { transform: translateY(1px) scale(.98); }
+  #undo-again {
+    margin-top: 10px;
+    width: 100%;
+    border: 1px solid rgba(77,210,255,.55);
+    border-radius: 14px;
+    padding: 13px 20px;
+    font-size: 15px;
+    font-weight: 900;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--cyan);
+    background: rgba(77,210,255,.10);
+    cursor: pointer;
+  }
+  #undo-again:active { transform: scale(.98); }
+  #undo-again[hidden] { display: none; }
   @media (max-height: 640px) {
     #tray { margin-top: 10px; }
     .slot { min-height: 92px; }
@@ -416,7 +438,8 @@
   <header>
     <div class="pill score"><span class="lbl">Score</span><span class="val" id="score">0</span></div>
     <div class="pill best"><span class="lbl">Best</span><span class="val" id="best">0</span></div>
-    <button id="hint-btn" class="pill hint-pill" type="button" aria-label="Hint"><span class="lbl">Hint</span><span class="val" id="hint-val">3</span></button>
+    <button id="hint-btn" class="pill action-pill" type="button" aria-label="Hint"><span class="lbl">Hint</span><span class="val" id="hint-val">3</span></button>
+    <button id="undo-btn" class="pill action-pill undo-pill disabled" type="button" aria-label="Undo last move" disabled><span class="lbl">Undo</span><span class="val" id="undo-val">0</span></button>
   </header>
   <div id="size-bar">
     <button class="size-btn active" data-size="8" type="button">8×8 Classic</button>
@@ -437,6 +460,7 @@
     <div class="final-score"><span class="lbl">Score</span><span class="val" id="finalScore">0</span></div>
     <div class="final-best"><span class="lbl">Best</span><span class="val" id="finalBest">0</span></div>
     <button id="again">Play Again</button>
+    <button id="undo-again" type="button" hidden>Undo last move</button>
   </div>
 </div>
 <script>
@@ -903,6 +927,56 @@ function createTray(rng, palette, board) {
   }
   return [createPiece(rng, palette), createPiece(rng, palette), createPiece(rng, palette)];
 }
+// ---------- undo (pure logic, mirrored in test_logic.py) ----------
+// The player can step back over the last UNDO_LIMIT placements. A snapshot
+// is taken BEFORE each placement, so undo restores the exact board, tray,
+// score, best, hints and game-over flag from before that move. Restoring
+// best/newBest too means undoing a record move rolls the record back with
+// it, so a score cannot be farmed by undoing and replaying the same clear.
+const UNDO_LIMIT = 3;
+
+function clonePiece(piece) {
+  if (!piece) return null;
+  return {
+    name: piece.name,
+    cells: piece.cells.map(([x, y]) => [x, y]),
+    w: piece.w,
+    h: piece.h,
+    color: piece.color
+  };
+}
+
+function snapshotGameState(s) {
+  return {
+    board: s.board.map((row) => row.slice()),
+    tray: s.tray.map(clonePiece),
+    score: s.score,
+    best: s.best,
+    newBest: s.newBest,
+    hintsLeft: s.hintsLeft,
+    hintMove: s.hintMove ? { ...s.hintMove } : null,
+    over: s.over
+  };
+}
+
+function restoreGameState(s, snap) {
+  s.board = snap.board.map((row) => row.slice());
+  s.tray = snap.tray.map(clonePiece);
+  s.score = snap.score;
+  s.best = snap.best;
+  s.newBest = snap.newBest;
+  s.hintsLeft = snap.hintsLeft;
+  s.hintMove = snap.hintMove ? { ...snap.hintMove } : null;
+  s.over = snap.over;
+  s.busy = false;
+}
+
+function pushUndoHistory(history, snap) {
+  history.push(snap);
+  while (history.length > UNDO_LIMIT) history.shift();
+  return history;
+}
+
 // === LOGIC END ===
 
 // === DOM / GAME ===
@@ -918,6 +992,9 @@ const newBestEl = document.getElementById('newBest');
 const againBtn = document.getElementById('again');
 const hintBtn = document.getElementById('hint-btn');
 const hintValEl = document.getElementById('hint-val');
+const undoBtn = document.getElementById('undo-btn');
+const undoValEl = document.getElementById('undo-val');
+const undoAgainBtn = document.getElementById('undo-again');
 
 const ghostEl = document.createElement('div');
 ghostEl.id = 'ghost';
@@ -960,7 +1037,8 @@ const state = {
   busy: false,
   newBest: false,
   hintsLeft: 3,
-  hintMove: null
+  hintMove: null,
+  history: []
 };
 
 let drag = null;
@@ -1141,6 +1219,35 @@ function clearHint() {
   hintEl.innerHTML = '';
 }
 
+function updateUndoUI() {
+  const n = state.history.length;
+  undoValEl.textContent = n;
+  const off = n === 0 || state.busy || !!drag;
+  undoBtn.disabled = off;
+  undoBtn.classList.toggle('disabled', off);
+  undoBtn.setAttribute('aria-label',
+    n === 0 ? 'Undo, no moves to undo' : 'Undo last move, ' + n + ' available');
+  undoAgainBtn.hidden = n === 0;
+  undoAgainBtn.textContent = 'Undo last move (' + n + ')';
+}
+
+function undoMove() {
+  if (state.busy || drag || state.history.length === 0) return;
+  const snap = state.history.pop();
+  restoreGameState(state, snap);
+  overlayEl.hidden = true; // undo after game over revives the game
+  ghostEl.innerHTML = '';
+  fxEl.innerHTML = '';
+  saveBest(); // best may have rolled back with the undone move
+  renderBoard();
+  renderTray();
+  renderHintPreview();
+  updateScoreUI();
+  updateHintUI();
+  updateUndoUI();
+  tone(330, 0, 0.09, 'triangle', 0.10);
+}
+
 function useHint() {
   if (state.over || state.busy || drag) return;
   // a second tap while the preview is showing dismisses it (no cost)
@@ -1304,6 +1411,8 @@ document.addEventListener('contextmenu', (e) => {
 
 // ---------- game flow ----------
 function placePiece(piece, slotIndex, row, col) {
+  pushUndoHistory(state.history, snapshotGameState(state));
+  updateUndoUI();
   clearHint(); // the hint preview is dismissed once a piece is placed
   for (const [x, y] of piece.cells) {
     state.board[row + y][col + x] = piece.color;
@@ -1322,6 +1431,7 @@ function placePiece(piece, slotIndex, row, col) {
   const lineCount = lines.rows.length + lines.cols.length;
   if (lineCount > 0) {
     state.busy = true;
+    updateUndoUI();
     animateClear(lines, () => {
       const pts = pointsFor(lineCount);
       state.score += pts;
@@ -1366,6 +1476,7 @@ function finishTurn() {
   }
   checkGameOver();
   state.busy = false;
+  updateUndoUI();
 }
 
 function checkGameOver() {
@@ -1380,6 +1491,7 @@ function showGameOver() {
   finalBestEl.textContent = state.best;
   newBestEl.hidden = !state.newBest;
   overlayEl.hidden = false;
+  updateUndoUI();
   playGameOverSound();
 }
 
@@ -1390,12 +1502,14 @@ function resetGame() {
   state.over = false;
   state.busy = false;
   state.hintsLeft = 3;
+  state.history = [];
   clearHint();
   state.tray = createTray(Math.random, PALETTE, state.board);
   renderBoard();
   renderTray();
   updateScoreUI();
   updateHintUI();
+  updateUndoUI();
   overlayEl.hidden = true;
 }
 
@@ -1413,6 +1527,14 @@ function setBoardSize(n) {
 
 againBtn.addEventListener('click', resetGame);
 hintBtn.addEventListener('click', useHint);
+undoBtn.addEventListener('click', undoMove);
+undoAgainBtn.addEventListener('click', undoMove);
+window.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    undoMove();
+  }
+});
 document.querySelectorAll('.size-btn').forEach((btn) => {
   btn.addEventListener('click', () => setBoardSize(Number(btn.dataset.size)));
 });
