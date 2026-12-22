@@ -445,6 +445,7 @@
     <button class="size-btn active" data-size="8" type="button">8×8 Classic</button>
     <button class="size-btn" data-size="10" type="button">10×10</button>
     <button class="size-btn" data-size="12" type="button">12×12</button>
+    <button id="reset-btn" class="size-btn" type="button" aria-label="Reset game and best score">Reset</button>
   </div>
   <div id="board-wrap">
     <div id="board"></div>
@@ -991,6 +992,7 @@ const finalBestEl = document.getElementById('finalBest');
 const newBestEl = document.getElementById('newBest');
 const againBtn = document.getElementById('again');
 const hintBtn = document.getElementById('hint-btn');
+const resetBtn = document.getElementById('reset-btn');
 const hintValEl = document.getElementById('hint-val');
 const undoBtn = document.getElementById('undo-btn');
 const undoValEl = document.getElementById('undo-val');
@@ -1525,7 +1527,18 @@ function setBoardSize(n) {
   resetGame();
 }
 
+function resetAll() {
+  if (!window.confirm('Zerar a partida e também o recorde?')) return;
+  try {
+    [8, 10, 12].forEach((n) => localStorage.removeItem('blockBlastBest_' + n));
+    localStorage.removeItem('blockBlastBest');
+  } catch (e) {}
+  state.best = 0;
+  resetGame();
+}
+
 againBtn.addEventListener('click', resetGame);
+resetBtn.addEventListener('click', resetAll);
 hintBtn.addEventListener('click', useHint);
 undoBtn.addEventListener('click', undoMove);
 undoAgainBtn.addEventListener('click', undoMove);
